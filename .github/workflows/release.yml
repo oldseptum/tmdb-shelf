@@ -35,11 +35,22 @@ jobs:
 
       # Exactly these three files, loose (not zipped): that is what Obsidian downloads
       # into .obsidian/plugins/<id>/ and what BRAT expects.
+      #
+      # Creating a release through the GitHub web UI also creates the tag, which fires
+      # this workflow — so the release may already exist by the time we get here. In
+      # that case attach the freshly built files over whatever is there instead of
+      # failing: the assets then always match the code at the tag.
       - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            main.js manifest.json styles.css \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists — uploading assets"
+            gh release upload "$GITHUB_REF_NAME" \
+              main.js manifest.json styles.css --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              main.js manifest.json styles.css \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi
