@@ -11,23 +11,12 @@
 
 ## Знімки екрана
 
-### Пошук
-
-
-![Вікно пошуку](docs/screenshots/search.png)
-
-### Полиця як база
-
-
-![Картки в Obsidian Bases](docs/screenshots/base-cards.png)
-
-### Створена нотатка
-
-![Нотатка фільму](docs/screenshots/note.png)
-
-### Налаштування
-
-![Налаштування плагіна](docs/screenshots/settings.png)
+<p align="center">
+  <img src="docs/screenshots/search.png" alt="Пошук фільму або серіала з постерами в результатах" width="400">
+  <img src="docs/screenshots/base-cards.png" alt="Полиця у вигляді бази Obsidian: картки з обкладинками" width="400">
+  <img src="docs/screenshots/note.png" alt="Створена нотатка фільму з властивостями й описом" width="330">
+  <img src="docs/screenshots/settings.png" alt="Налаштування плагіна" width="330">
+</p>
 
 ---
 
@@ -77,21 +66,30 @@
 
 ## Встановлення
 
-Готового релізу поки немає, тож збірка з коду:
+### З релізу
+
+1. Завантажте `main.js`, `manifest.json` і `styles.css` з
+   [останнього релізу](../../releases/latest).
+2. Покладіть їх у теку `<ваше сховище>/.obsidian/plugins/tmdb-shelf/`
+   (створіть її, якщо немає).
+3. **Settings → Community plugins** → увімкніть *TMDB Shelf*.
+
+### Через BRAT — з автооновленням
+
+Якщо у вас встановлено [BRAT](https://github.com/TfTHacker/obsidian42-brat),
+плагін оновлюватиметься сам: **Add beta plugin** і вставте `oldseptum/tmdb-shelf`.
+
+### Збірка з коду
 
 ```bash
-git clone <url-репозиторію> && cd tmdb-shelf && npm install && npm run build
-```
-
-Скопіюйте три файли у сховище:
-
-```bash
+git clone https://github.com/oldseptum/tmdb-shelf && cd tmdb-shelf
+npm install && npm run build
 cp main.js manifest.json styles.css "/шлях/до/сховища/.obsidian/plugins/tmdb-shelf/"
 ```
 
-Увімкніть плагін у **Settings → Community plugins**, потім у
-**Settings → TMDB Shelf** вставте API-ключ і натисніть «Перевірити».
+---
 
+Далі в **Settings → TMDB Shelf** вставте API-ключ і натисніть «Перевірити».
 Ключ береться безкоштовно: themoviedb.org → Settings → API.
 
 ## Команди
@@ -191,6 +189,36 @@ npm test       # збірка + юніт-тести + наскрізний те�
 ([`src/core.js`](src/core.js)): які ендпоїнти, які ключі JSON, звідки брати
 авторів. Додати третій тип (наприклад, аніме окремою полицею) — це новий запис
 у таблиці, а не гілка в коді.
+
+## Випуск релізу
+
+Реліз збирається на GitHub Actions і не потребує нічого локально, крім одного
+коміту:
+
+```bash
+npm version patch    # або minor / major
+git push --follow-tags
+```
+
+`npm version` перезбирає `main.js`, підставляє нову версію в `manifest.json`,
+додає рядок у `versions.json`, комітить і ставить тег. Пуш тега запускає
+[`release.yml`](.github/workflows/release.yml): той проганяє тести, звіряє тег із
+маніфестом і публікує реліз із трьома файлами — `main.js`, `manifest.json`,
+`styles.css`.
+
+Два правила, які легко порушити й потім довго шукати причину:
+
+- **Тег має точно дорівнювати версії**, без префікса `v` — Obsidian шукає реліз
+  за назвою тега. Тому в репозиторії лежить `.npmrc` із `tag-version-prefix=`.
+- **Файли додаються окремо, не архівом.** Obsidian і BRAT завантажують саме
+  `main.js`, `manifest.json` і `styles.css` як окремі assets.
+
+Щоб плагін потрапив до офіційного каталогу Obsidian, потрібен ще PR до
+[obsidianmd/obsidian-releases](https://github.com/obsidianmd/obsidian-releases)
+з рядком про плагін. Там очікують англомовний опис у `manifest.json` (уже так),
+наявний реліз, ліцензію (є) і дотримання
+[гайдлайнів](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines).
+До каталогу плагін оновлюється тим самим тегом — PR потрібен лише один раз.
 
 ## Примітки
 

@@ -3,7 +3,8 @@
   "name": "TMDB Shelf",
   "version": "0.1.0",
   "minAppVersion": "1.4.0",
-  "description": "Пошук фільмів і серіалів на TMDB та створення нотаток із постерами за власним шаблоном.",
-  "author": "local",
+  "description": "Search TMDB for films and TV shows and turn them into notes with posters, using your own template. Built for Bases: flat properties and a poster filename in cover.",
+  "author": "oldseptum",
+  "authorUrl": "https://github.com/oldseptum",
   "isDesktopOnly": false
 }

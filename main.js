@@ -532,18 +532,19 @@ async function saveNote(app, settings, type, loc, en) {
   return { file, created: true, fields };
 }
 async function updateNote(app, settings, file, rendered) {
-  const oldContent = await app.vault.read(file);
-  const oldParts = splitFrontmatter(oldContent);
   const newParts = splitFrontmatter(rendered);
-  const frontmatter = oldParts.frontmatter !== null && newParts.frontmatter !== null ? mergeFrontmatter(oldParts.frontmatter, newParts.frontmatter, settings.preserveKeys) : newParts.frontmatter ?? oldParts.frontmatter;
-  const body = settings.updateBody ? newParts.body : oldParts.body;
-  const lf = (s) => String(s).replace(/\r\n/g, "\n");
-  let content = frontmatter !== null && frontmatter !== void 0 ? `---
+  await app.vault.process(file, (oldContent) => {
+    const oldParts = splitFrontmatter(oldContent);
+    const frontmatter = oldParts.frontmatter !== null && newParts.frontmatter !== null ? mergeFrontmatter(oldParts.frontmatter, newParts.frontmatter, settings.preserveKeys) : newParts.frontmatter ?? oldParts.frontmatter;
+    const body = settings.updateBody ? newParts.body : oldParts.body;
+    const lf = (s) => String(s).replace(/\r\n/g, "\n");
+    let content = frontmatter !== null && frontmatter !== void 0 ? `---
 ${lf(frontmatter)}
 ---
 ${lf(body)}` : lf(body);
-  if (/\r\n/.test(oldContent)) content = content.replace(/\n/g, "\r\n");
-  await app.vault.modify(file, content);
+    if (/\r\n/.test(oldContent)) content = content.replace(/\n/g, "\r\n");
+    return content;
+  });
 }
 async function savePoster(app, settings, type, fields) {
   if (!settings.downloadPosters) return "skipped";

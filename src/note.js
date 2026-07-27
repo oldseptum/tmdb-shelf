@@ -60,30 +60,34 @@ export async function saveNote(app, settings, type, loc, en) {
     return { file, created: true, fields };
 }
 
+// Vault.process rather than read + modify: it hands the callback the file's current
+// contents and writes the return value in one atomic step, so an edit landing between
+// our read and our write can't be silently discarded.
 async function updateNote(app, settings, file, rendered) {
-    const oldContent = await app.vault.read(file);
-    const oldParts = splitFrontmatter(oldContent);
     const newParts = splitFrontmatter(rendered);
 
-    const frontmatter = (oldParts.frontmatter !== null && newParts.frontmatter !== null)
-        ? mergeFrontmatter(oldParts.frontmatter, newParts.frontmatter, settings.preserveKeys)
-        : (newParts.frontmatter ?? oldParts.frontmatter);
+    await app.vault.process(file, oldContent => {
+        const oldParts = splitFrontmatter(oldContent);
 
-    // The body is where personal notes accumulate, so by default only the metadata is
-    // refreshed. Turn on "оновлювати тіло нотатки" to re-render it from the template.
-    const body = settings.updateBody ? newParts.body : oldParts.body;
-    const lf = s => String(s).replace(/\r\n/g, '\n');
-    let content = frontmatter !== null && frontmatter !== undefined
-        ? `---\n${lf(frontmatter)}\n---\n${lf(body)}`
-        : lf(body);
+        const frontmatter = (oldParts.frontmatter !== null && newParts.frontmatter !== null)
+            ? mergeFrontmatter(oldParts.frontmatter, newParts.frontmatter, settings.preserveKeys)
+            : (newParts.frontmatter ?? oldParts.frontmatter);
 
-    // Notes written on Windows (or by the Python scripts there) use CRLF. The template
-    // and the merge both work in LF, so without this a re-sync would leave the file with
-    // LF properties above a CRLF body — harmless to Obsidian, but it turns a metadata
-    // refresh into a whole-file diff for anyone versioning their vault.
-    if (/\r\n/.test(oldContent)) content = content.replace(/\n/g, '\r\n');
+        // The body is where personal notes accumulate, so by default only the metadata is
+        // refreshed. Turn on "оновлювати тіло нотатки" to re-render it from the template.
+        const body = settings.updateBody ? newParts.body : oldParts.body;
+        const lf = s => String(s).replace(/\r\n/g, '\n');
+        let content = frontmatter !== null && frontmatter !== undefined
+            ? `---\n${lf(frontmatter)}\n---\n${lf(body)}`
+            : lf(body);
 
-    await app.vault.modify(file, content);
+        // Notes written on Windows (or by the Python scripts there) use CRLF. The template
+        // and the merge both work in LF, so without this a re-sync would leave the file with
+        // LF properties above a CRLF body — harmless to Obsidian, but it turns a metadata
+        // refresh into a whole-file diff for anyone versioning their vault.
+        if (/\r\n/.test(oldContent)) content = content.replace(/\n/g, '\r\n');
+        return content;
+    });
 }
 
 // Returns 'saved' | 'exists' | 'skipped' | 'failed' — the caller turns that into a

@@ -1,0 +1,45 @@
+name: Release
+
+# Obsidian resolves a plugin update by fetching the release whose tag equals the
+# version in manifest.json, so the tag is the trigger and the source of truth.
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Tag must match manifest.json
+        run: |
+          MANIFEST=$(node -p "require('./manifest.json').version")
+          if [ "$GITHUB_REF_NAME" != "$MANIFEST" ]; then
+            echo "::error::tag '$GITHUB_REF_NAME' != manifest version '$MANIFEST'"
+            exit 1
+          fi
+          if ! node -p "require('./versions.json')['$MANIFEST'] || ''" | grep -q .; then
+            echo "::error::versions.json has no entry for $MANIFEST"
+            exit 1
+          fi
+
+      # Exactly these three files, loose (not zipped): that is what Obsidian downloads
+      # into .obsidian/plugins/<id>/ and what BRAT expects.
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            main.js manifest.json styles.css \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

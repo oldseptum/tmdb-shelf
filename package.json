@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
-    "test": "npm run build && node scripts/test.mjs && node scripts/smoke.cjs"
+    "test": "npm run build && node scripts/test.mjs && node scripts/smoke.cjs",
+    "version": "npm run build && node scripts/version.mjs && git add manifest.json versions.json main.js"
   },
   "devDependencies": {
     "esbuild": "^0.24.0"

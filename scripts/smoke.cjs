@@ -92,6 +92,12 @@ function makeApp() {
         },
         async read(file) { return files.get(file.path).content; },
         async modify(file, content) { files.get(file.path).content = content; },
+        // Atomic read-modify-write, the API the plugin actually uses for updates.
+        async process(file, fn) {
+            const entry = files.get(file.path);
+            entry.content = fn(entry.content);
+            return entry.content;
+        },
         getMarkdownFiles: () => [...files.values()].map(v => v.file).filter(f => f.extension === 'md'),
         getAllLoadedFiles: () => [...folders].map(p => new TFolder(p)),
     };
