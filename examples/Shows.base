@@ -1,0 +1,45 @@
+# Приклад бази для полиці серіалів. Скопіюйте у сховище як `Shows.base` і
+# замініть теку у фільтрі, якщо ваша відрізняється від стандартної.
+#
+# Властивість `status` пише сам плагін (стандартне значення — `backlog`) і не
+# перезаписує її при повторному імпорті, тож нею можна керувати прямо з бази.
+
+properties:
+  note.cover:
+    displayName: Постер
+  note.titleUA:
+    displayName: Назва українською
+views:
+  - type: cards
+    name: Полиця
+    filters:
+      and:
+        - file.folder == "Library/Shelves/Shows"
+        - status != "dropped"
+    groupBy:
+      property: status
+      direction: ASC
+    sort:
+      - property: year
+        direction: DESC
+      - property: title
+        direction: ASC
+    image: note.cover
+    imageAspectRatio: 1.5
+    cardSize: 180
+  - type: table
+    name: Таблиця
+    filters:
+      and:
+        - file.folder == "Library/Shelves/Shows"
+    order:
+      - file.name
+      - year
+      - status
+      - rating
+      - views
+    sort:
+      - property: status
+        direction: ASC
+      - property: year
+        direction: DESC

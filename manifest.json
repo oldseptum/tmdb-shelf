@@ -1,0 +1,9 @@
+{
+  "id": "tmdb-shelf",
+  "name": "TMDB Shelf",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Пошук фільмів і серіалів на TMDB та створення нотаток із постерами за власним шаблоном.",
+  "author": "local",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      # Builds the bundle, then runs the unit tests and the end-to-end smoke test
+      # (which executes that bundle against a stubbed Obsidian and an in-memory vault).
+      - run: npm test
+      - name: Fail if the committed bundle is stale
+        run: git diff --exit-code -- main.js

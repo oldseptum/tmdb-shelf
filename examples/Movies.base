@@ -1,0 +1,55 @@
+# Приклад бази для полиці фільмів. Скопіюйте у сховище як `Movies.base` і
+# замініть теку у фільтрі, якщо ваша відрізняється від стандартної.
+
+formulas:
+  runtimeText: if(runtime, runtime + " хв", "")
+properties:
+  note.cover:
+    displayName: Постер
+  note.titleUA:
+    displayName: Назва українською
+  formula.runtimeText:
+    displayName: Тривалість
+views:
+  - type: cards
+    name: Полиця
+    filters:
+      and:
+        - file.folder == "Library/Shelves/Movies"
+    groupBy:
+      property: year
+      direction: DESC
+    sort:
+      - property: title
+        direction: ASC
+    image: note.cover
+    imageAspectRatio: 1.5
+    cardSize: 180
+  - type: cards
+    name: До перегляду
+    filters:
+      and:
+        - file.folder == "Library/Shelves/Movies"
+        - views == 0
+    sort:
+      - property: year
+        direction: DESC
+    image: note.cover
+    imageAspectRatio: 1.5
+    cardSize: 180
+  - type: table
+    name: Таблиця
+    filters:
+      and:
+        - file.folder == "Library/Shelves/Movies"
+    order:
+      - file.name
+      - year
+      - formula.runtimeText
+      - rating
+      - views
+    sort:
+      - property: year
+        direction: DESC
+      - property: title
+        direction: ASC
