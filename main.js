@@ -36,7 +36,7 @@ __export(main_exports, {
   default: () => TmdbShelfPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var obsidian5 = __toESM(require("obsidian"), 1);
+var obsidian6 = __toESM(require("obsidian"), 1);
 
 // src/core.js
 var SEARCH_ICON = "clapperboard";
@@ -162,6 +162,12 @@ var DEFAULT_SETTINGS = {
   openAfterCreate: true,
   wikilinkGenres: true,
   wikilinkPeople: true,
+  // Ledger of titles a library sync has already fetched, as { "movie:603": "2026-07-27" }.
+  // It lives here rather than in the notes on purpose: a `synced:` property would show
+  // up in every base's column list for no benefit. Keyed by TMDB id, so renaming or
+  // moving a note doesn't cost a re-fetch.
+  syncState: {},
+  lastSyncAt: "",
   types: {
     movie: {
       folder: "Library/Shelves/Movies",
@@ -180,6 +186,7 @@ var DEFAULT_SETTINGS = {
 function mergeSettings(saved) {
   const s = Object.assign({}, DEFAULT_SETTINGS, saved || {});
   s.preserveKeys = (s.preserveKeys || []).slice();
+  s.syncState = Object.assign({}, s.syncState);
   s.types = {};
   for (const type of MEDIA_TYPES) {
     s.types[type] = Object.assign({}, DEFAULT_SETTINGS.types[type], saved && saved.types && saved.types[type] || {});
@@ -249,6 +256,18 @@ function yearOf(dateStr) {
 function pageUrl(type, id) {
   return `https://www.themoviedb.org/${MEDIA[type].path}/${id}`;
 }
+function coverFilename(value) {
+  if (!value) return "";
+  const raw = String(value).trim();
+  const embed = /!?\[\[([^\]|]+)/.exec(raw);
+  return (embed ? embed[1] : raw).trim();
+}
+function posterMissing(app, settings, type, coverValue) {
+  if (!settings.downloadPosters) return false;
+  const name = coverFilename(coverValue);
+  if (!name) return true;
+  return !app.vault.getAbstractFileByPath(joinPath(settings.types[type].posterFolder, name));
+}
 
 // src/note.js
 var obsidian2 = __toESM(require("obsidian"), 1);
@@ -262,6 +281,8 @@ var TmdbError = class extends Error {
 function isBearer(key) {
   return /^ey[A-Za-z0-9_-]+\./.test(key.trim());
 }
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var RATE_LIMIT_RETRIES = 3;
 async function request(apiKey, endpoint, params = {}) {
   const key = (apiKey || "").trim();
   if (!key) throw new TmdbError(t("\u041D\u0435 \u0432\u043A\u0430\u0437\u0430\u043D\u043E API-\u043A\u043B\u044E\u0447 TMDB"));
@@ -272,20 +293,28 @@ async function request(apiKey, endpoint, params = {}) {
   const headers = { Accept: "application/json" };
   if (isBearer(key)) headers.Authorization = `Bearer ${key}`;
   else query.set("api_key", key);
-  let res;
-  try {
-    res = await obsidian.requestUrl({ url: `${BASE}${endpoint}?${query}`, method: "GET", headers, throw: false });
-  } catch (e) {
-    throw new TmdbError(`${t("\u041F\u043E\u043C\u0438\u043B\u043A\u0430")}: ${e.message}`);
+  const url = `${BASE}${endpoint}?${query}`;
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await obsidian.requestUrl({ url, method: "GET", headers, throw: false });
+    } catch (e) {
+      throw new TmdbError(`${t("\u041F\u043E\u043C\u0438\u043B\u043A\u0430")}: ${e.message}`);
+    }
+    if (res.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+      const retryAfter = Number(res.headers?.["retry-after"] || res.headers?.["Retry-After"]);
+      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1e3 : 1e3 * (attempt + 1));
+      continue;
+    }
+    if (res.status === 401) throw new TmdbError(t("\u041D\u0435\u0432\u0456\u0440\u043D\u0438\u0439 API-\u043A\u043B\u044E\u0447 TMDB"));
+    if (res.status === 404) throw new TmdbError("TMDB: 404 \u2014 \u043D\u0435 \u0437\u043D\u0430\u0439\u0434\u0435\u043D\u043E");
+    if (res.status === 429) throw new TmdbError("TMDB: \u043F\u0435\u0440\u0435\u0432\u0438\u0449\u0435\u043D\u043E \u043B\u0456\u043C\u0456\u0442 \u0437\u0430\u043F\u0438\u0442\u0456\u0432, \u0441\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0437\u0430 \u0445\u0432\u0438\u043B\u0438\u043D\u0443");
+    if (res.status >= 400) {
+      const msg = res.json && res.json.status_message ? res.json.status_message : `HTTP ${res.status}`;
+      throw new TmdbError(`TMDB: ${msg}`);
+    }
+    return res.json;
   }
-  if (res.status === 401) throw new TmdbError(t("\u041D\u0435\u0432\u0456\u0440\u043D\u0438\u0439 API-\u043A\u043B\u044E\u0447 TMDB"));
-  if (res.status === 404) throw new TmdbError("TMDB: 404 \u2014 \u043D\u0435 \u0437\u043D\u0430\u0439\u0434\u0435\u043D\u043E");
-  if (res.status === 429) throw new TmdbError("TMDB: \u043F\u0435\u0440\u0435\u0432\u0438\u0449\u0435\u043D\u043E \u043B\u0456\u043C\u0456\u0442 \u0437\u0430\u043F\u0438\u0442\u0456\u0432, \u0441\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u0437\u0430 \u0445\u0432\u0438\u043B\u0438\u043D\u0443");
-  if (res.status >= 400) {
-    const msg = res.json && res.json.status_message ? res.json.status_message : `HTTP ${res.status}`;
-    throw new TmdbError(`TMDB: ${msg}`);
-  }
-  return res.json;
 }
 async function search(apiKey, type, query, year, language) {
   const params = { query, language, include_adult: false };
@@ -508,10 +537,12 @@ async function updateNote(app, settings, file, rendered) {
   const newParts = splitFrontmatter(rendered);
   const frontmatter = oldParts.frontmatter !== null && newParts.frontmatter !== null ? mergeFrontmatter(oldParts.frontmatter, newParts.frontmatter, settings.preserveKeys) : newParts.frontmatter ?? oldParts.frontmatter;
   const body = settings.updateBody ? newParts.body : oldParts.body;
-  const content = frontmatter !== null && frontmatter !== void 0 ? `---
-${frontmatter}
+  const lf = (s) => String(s).replace(/\r\n/g, "\n");
+  let content = frontmatter !== null && frontmatter !== void 0 ? `---
+${lf(frontmatter)}
 ---
-${body}` : body;
+${lf(body)}` : lf(body);
+  if (/\r\n/.test(oldContent)) content = content.replace(/\n/g, "\r\n");
   await app.vault.modify(file, content);
 }
 async function savePoster(app, settings, type, fields) {
@@ -838,6 +869,25 @@ var SettingTab = class extends obsidian4.PluginSettingTab {
       s.openAfterCreate = v;
       await this.save();
     }));
+    this.renderLibrarySync(group);
+  }
+  renderLibrarySync(group) {
+    const s = this.plugin.settings;
+    const known = Object.keys(s.syncState).length;
+    const desc = [
+      "\u041F\u0440\u043E\u0445\u043E\u0434\u0438\u0442\u044C \u0443\u0441\u0456 \u043D\u043E\u0442\u0430\u0442\u043A\u0438 \u0432 \u0442\u0435\u043A\u0430\u0445 \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0438 \u0439 \u043E\u043D\u043E\u0432\u043B\u044E\u0454 \u0457\u0445 \u0456\u0437 TMDB: \u0437\u0430\u043F\u043E\u0432\u043D\u044E\u0454 \u0442\u0435, \u0447\u043E\u0433\u043E \u0431\u0440\u0430\u043A\u0443\u0454, \u0456 \u0434\u043E\u043A\u0430\u0447\u0443\u0454 \u0432\u0456\u0434\u0441\u0443\u0442\u043D\u0456 \u043F\u043E\u0441\u0442\u0435\u0440\u0438.",
+      known ? `\u0423\u0436\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u043E\u0432\u0430\u043D\u043E: ${known}.` : "\u0429\u0435 \u043D\u0435 \u0437\u0430\u043F\u0443\u0441\u043A\u0430\u043B\u0430\u0441\u044C.",
+      s.lastSyncAt ? `\u0412\u043E\u0441\u0442\u0430\u043D\u043D\u0454: ${s.lastSyncAt}.` : ""
+    ].filter(Boolean).join(" ");
+    new obsidian4.Setting(group).setName("\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0443\u0432\u0430\u0442\u0438 \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0443").setDesc(desc).addButton((b) => b.setButtonText("\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0443\u0432\u0430\u0442\u0438").setCta().onClick(() => {
+      this.plugin.openSync();
+    }));
+    if (!known) return;
+    new obsidian4.Setting(group).setName("\u0417\u0430\u0431\u0443\u0442\u0438 \u0441\u0442\u0430\u043D \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u0457").setDesc("\u041D\u0430\u0441\u0442\u0443\u043F\u043D\u0438\u0439 \u043F\u0440\u043E\u0433\u0456\u043D \u043F\u0435\u0440\u0435\u0432\u0430\u043D\u0442\u0430\u0436\u0438\u0442\u044C \u0443\u0441\u0456 \u043D\u043E\u0442\u0430\u0442\u043A\u0438 \u0437\u0430\u043D\u043E\u0432\u043E. \u0421\u0430\u043C\u0456 \u043D\u043E\u0442\u0430\u0442\u043A\u0438 \u0439 \u043F\u043E\u0441\u0442\u0435\u0440\u0438 \u043D\u0435 \u0447\u0456\u043F\u0430\u044E\u0442\u044C\u0441\u044F.").addButton((b) => b.setButtonText("\u0421\u043A\u0438\u043D\u0443\u0442\u0438").setWarning().onClick(async () => {
+      await this.plugin.resetSyncState();
+      new obsidian4.Notice("\u0421\u0442\u0430\u043D \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u0457 \u043E\u0447\u0438\u0449\u0435\u043D\u043E");
+      this.display();
+    }));
   }
   renderFormatting(containerEl) {
     const s = this.plugin.settings;
@@ -875,8 +925,187 @@ var SettingTab = class extends obsidian4.PluginSettingTab {
   }
 };
 
+// src/sync.js
+var CONCURRENCY = 4;
+function syncKey(type, id) {
+  return `${type}:${id}`;
+}
+function planSync(app, settings, force) {
+  const plan = { queued: [], skipped: [], noId: [], byType: { movie: 0, tv: 0 } };
+  for (const type of MEDIA_TYPES) {
+    const folder = normalizePath(settings.types[type].folder);
+    if (!folder) continue;
+    for (const file of app.vault.getMarkdownFiles()) {
+      if (!file.path.startsWith(folder + "/")) continue;
+      const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+      const id = fm && fm[settings.idField];
+      if (id === void 0 || id === null || id === "") {
+        plan.noId.push(file);
+        continue;
+      }
+      const known = !!settings.syncState[syncKey(type, id)];
+      const needsPoster = posterMissing(app, settings, type, fm.cover);
+      if (!force && known && !needsPoster) {
+        plan.skipped.push(file);
+        continue;
+      }
+      plan.queued.push({ file, type, id, needsPoster });
+      plan.byType[type]++;
+    }
+  }
+  plan.requestEstimate = plan.queued.length * 2 + plan.queued.filter((i) => i.needsPoster).length;
+  return plan;
+}
+async function runSync(plan, syncOne, { onProgress, token } = {}) {
+  const report = { updated: 0, posters: 0, failed: [], cancelled: false, total: plan.queued.length };
+  let started = 0;
+  const worker = async () => {
+    while (started < plan.queued.length) {
+      if (token && token.cancelled) return;
+      const item = plan.queued[started++];
+      try {
+        const res = await syncOne(item.type, item.id);
+        report.updated++;
+        if (res && res.poster === "saved") report.posters++;
+      } catch (e) {
+        report.failed.push({ file: item.file, message: e.message });
+      }
+      if (onProgress) {
+        onProgress({
+          done: report.updated + report.failed.length,
+          total: report.total,
+          name: item.file.basename
+        });
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, plan.queued.length) }, worker)
+  );
+  report.cancelled = !!(token && token.cancelled);
+  return report;
+}
+function summarize(report) {
+  const parts = [`\u043E\u043D\u043E\u0432\u043B\u0435\u043D\u043E ${report.updated}`];
+  if (report.posters) parts.push(`\u043F\u043E\u0441\u0442\u0435\u0440\u0456\u0432 ${report.posters}`);
+  if (report.failed.length) parts.push(`\u043F\u043E\u043C\u0438\u043B\u043E\u043A ${report.failed.length}`);
+  if (report.cancelled) parts.push("\u043F\u0435\u0440\u0435\u0440\u0432\u0430\u043D\u043E");
+  return parts.join(" \xB7 ");
+}
+function markSynced(settings, type, id) {
+  settings.syncState[syncKey(type, id)] = todayISO();
+}
+
+// src/sync-ui.js
+var obsidian5 = __toESM(require("obsidian"), 1);
+var SyncModal = class extends obsidian5.Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+    this.force = false;
+    this.token = { cancelled: false };
+    this.running = false;
+  }
+  onOpen() {
+    this.modalEl.addClass("tmdbs-sync-modal");
+    this.renderConfirm();
+  }
+  onClose() {
+    this.token.cancelled = true;
+    this.contentEl.empty();
+  }
+  // ── state 1: confirm ─────────────────────────────────────────────────────
+  renderConfirm() {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h3", { text: "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u044F \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0438" });
+    this.plan = planSync(this.app, this.plugin.settings, this.force);
+    const p = this.plan;
+    const stats = contentEl.createDiv({ cls: "tmdbs-sync-stats" });
+    const row = (label, value, muted) => {
+      const r = stats.createDiv({ cls: "tmdbs-sync-stat" });
+      r.createSpan({ text: label });
+      r.createSpan({ text: String(value), cls: muted ? "tmdbs-sync-num is-muted" : "tmdbs-sync-num" });
+    };
+    row(`${MEDIA.movie.labelPlural} \u0434\u043E \u043E\u043D\u043E\u0432\u043B\u0435\u043D\u043D\u044F`, p.byType.movie);
+    row(`${MEDIA.tv.labelPlural} \u0434\u043E \u043E\u043D\u043E\u0432\u043B\u0435\u043D\u043D\u044F`, p.byType.tv);
+    if (p.skipped.length) row("\u041F\u0440\u043E\u043F\u0443\u0441\u0442\u0438\u0442\u0438 (\u0432\u0436\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u043E\u0432\u0430\u043D\u043E)", p.skipped.length, true);
+    if (p.noId.length) row(`\u0411\u0435\u0437 \u0432\u043B\u0430\u0441\u0442\u0438\u0432\u043E\u0441\u0442\u0456 "${this.plugin.settings.idField}"`, p.noId.length, true);
+    new obsidian5.Setting(contentEl).setName("\u041E\u043D\u043E\u0432\u0438\u0442\u0438 \u043D\u0430\u0432\u0456\u0442\u044C \u0443\u0436\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u043E\u0432\u0430\u043D\u0456").setDesc("\u0412\u0438\u043C\u043A\u043D\u0435\u043D\u043E: \u0431\u0435\u0440\u0443\u0442\u044C\u0441\u044F \u043B\u0438\u0448\u0435 \u043D\u043E\u0432\u0456 \u043D\u043E\u0442\u0430\u0442\u043A\u0438 \u0442\u0430 \u0442\u0456, \u0443 \u044F\u043A\u0438\u0445 \u0437\u043D\u0438\u043A \u0444\u0430\u0439\u043B \u043F\u043E\u0441\u0442\u0435\u0440\u0430.").addToggle((c) => c.setValue(this.force).onChange((v) => {
+      this.force = v;
+      this.renderConfirm();
+    }));
+    if (!p.queued.length) {
+      contentEl.createEl("p", {
+        cls: "tmdbs-sync-note",
+        text: p.noId.length && !p.skipped.length ? "\u041D\u0456\u0447\u043E\u0433\u043E \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0443\u0432\u0430\u0442\u0438: \u0443 \u0437\u043D\u0430\u0439\u0434\u0435\u043D\u0438\u0445 \u043D\u043E\u0442\u0430\u0442\u043A\u0430\u0445 \u043D\u0435\u043C\u0430\u0454 TMDB id." : "\u0423\u0441\u0435 \u0432\u0436\u0435 \u0441\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u043E\u0432\u0430\u043D\u043E \u2014 \u043E\u043D\u043E\u0432\u043B\u044E\u0432\u0430\u0442\u0438 \u043D\u0456\u0447\u043E\u0433\u043E."
+      });
+      new obsidian5.Setting(contentEl).addButton((b) => b.setButtonText("\u0417\u0430\u043A\u0440\u0438\u0442\u0438").onClick(() => this.close()));
+      return;
+    }
+    contentEl.createEl("p", {
+      cls: "tmdbs-sync-note",
+      text: `\u0411\u0443\u0434\u0435 \u0432\u0438\u043A\u043E\u043D\u0430\u043D\u043E \u043F\u0440\u0438\u0431\u043B\u0438\u0437\u043D\u043E ${p.requestEstimate} \u0437\u0430\u043F\u0438\u0442\u0456\u0432 \u0434\u043E TMDB. \u041C\u0435\u0442\u0430\u0434\u0430\u043D\u0456 \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0438\u0448\u0443\u0442\u044C\u0441\u044F \u0437 TMDB; \u0432\u0430\u0448\u0456 \u043F\u043E\u043B\u044F (${this.plugin.settings.preserveKeys.join(", ") || "\u2014"}) \u0456 \u0442\u0435\u043A\u0441\u0442 \u043D\u043E\u0442\u0430\u0442\u043E\u043A \u043B\u0438\u0448\u0430\u0442\u044C\u0441\u044F \u0431\u0435\u0437 \u0437\u043C\u0456\u043D.`
+    });
+    if (p.queued.length > 200) {
+      contentEl.createEl("p", {
+        cls: "tmdbs-sync-warn",
+        text: "\u0426\u0435 \u0432\u0435\u043B\u0438\u043A\u0430 \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0430 \u2014 \u043E\u043F\u0435\u0440\u0430\u0446\u0456\u044F \u043C\u043E\u0436\u0435 \u0437\u0430\u0439\u043D\u044F\u0442\u0438 \u043A\u0456\u043B\u044C\u043A\u0430 \u0445\u0432\u0438\u043B\u0438\u043D. \u042F\u043A\u0449\u043E \u0441\u0445\u043E\u0432\u0438\u0449\u0435 \u043D\u0435 \u043F\u0456\u0434 \u043A\u043E\u043D\u0442\u0440\u043E\u043B\u0435\u043C \u0432\u0435\u0440\u0441\u0456\u0439 \u0447\u0438 \u0440\u0435\u0437\u0435\u0440\u0432\u043D\u043E\u044E \u043A\u043E\u043F\u0456\u0454\u044E, \u0437\u0440\u043E\u0431\u0456\u0442\u044C \u0457\u0457 \u043F\u0435\u0440\u0435\u0434 \u0437\u0430\u043F\u0443\u0441\u043A\u043E\u043C."
+      });
+    }
+    new obsidian5.Setting(contentEl).addButton((b) => b.setButtonText("\u0421\u043A\u0430\u0441\u0443\u0432\u0430\u0442\u0438").onClick(() => this.close())).addButton((b) => b.setButtonText(`\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0443\u0432\u0430\u0442\u0438 (${p.queued.length})`).setCta().onClick(() => this.start()));
+  }
+  // ── state 2: progress ────────────────────────────────────────────────────
+  async start() {
+    const { contentEl } = this;
+    this.running = true;
+    contentEl.empty();
+    contentEl.createEl("h3", { text: "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u044F\u2026" });
+    const bar = contentEl.createEl("progress", { cls: "tmdbs-sync-bar" });
+    bar.max = this.plan.queued.length;
+    bar.value = 0;
+    const counter = contentEl.createDiv({ cls: "tmdbs-sync-counter", text: `0 / ${this.plan.queued.length}` });
+    const current = contentEl.createDiv({ cls: "tmdbs-sync-current" });
+    new obsidian5.Setting(contentEl).addButton((b) => b.setButtonText("\u0417\u0443\u043F\u0438\u043D\u0438\u0442\u0438").setWarning().onClick(() => {
+      this.token.cancelled = true;
+      b.setDisabled(true).setButtonText("\u0417\u0443\u043F\u0438\u043D\u044F\u0454\u043C\u043E\u2026");
+    }));
+    const report = await runSync(this.plan, (type, id) => this.plugin.syncOne(type, id), {
+      token: this.token,
+      onProgress: ({ done, total, name }) => {
+        bar.value = done;
+        counter.setText(`${done} / ${total}`);
+        current.setText(name);
+      }
+    });
+    this.running = false;
+    await this.plugin.finishSync(report);
+    if (!this.token.cancelled || report.updated || report.failed.length) this.renderResult(report);
+    else this.close();
+  }
+  // ── state 3: result ──────────────────────────────────────────────────────
+  renderResult(report) {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.createEl("h3", { text: report.cancelled ? "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u044E \u0437\u0443\u043F\u0438\u043D\u0435\u043D\u043E" : "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u044E \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043D\u043E" });
+    contentEl.createEl("p", { cls: "tmdbs-sync-note", text: summarize(report) });
+    if (report.failed.length) {
+      const details2 = contentEl.createEl("details", { cls: "tmdbs-sync-failures" });
+      details2.createEl("summary", { text: `\u041D\u0435 \u0432\u0434\u0430\u043B\u043E\u0441\u044F \u043E\u043D\u043E\u0432\u0438\u0442\u0438 (${report.failed.length})` });
+      const list = details2.createEl("ul");
+      for (const f of report.failed.slice(0, 50)) {
+        list.createEl("li", { text: `${f.file.basename} \u2014 ${f.message}` });
+      }
+      if (report.failed.length > 50) {
+        details2.createEl("p", { cls: "tmdbs-sync-note", text: `\u2026\u0442\u0430 \u0449\u0435 ${report.failed.length - 50}.` });
+      }
+    }
+    new obsidian5.Setting(contentEl).addButton((b) => b.setButtonText("\u0417\u0430\u043A\u0440\u0438\u0442\u0438").setCta().onClick(() => this.close()));
+  }
+};
+
 // src/main.js
-var TmdbShelfPlugin = class extends obsidian5.Plugin {
+var TmdbShelfPlugin = class extends obsidian6.Plugin {
   async onload() {
     await this.loadSettings();
     this.addRibbonIcon(SEARCH_ICON, t("\u041F\u043E\u0448\u0443\u043A \u0443 TMDB"), () => this.openSearch("multi"));
@@ -894,6 +1123,11 @@ var TmdbShelfPlugin = class extends obsidian5.Plugin {
       id: "add-tv",
       name: t("\u0414\u043E\u0434\u0430\u0442\u0438 \u0441\u0435\u0440\u0456\u0430\u043B"),
       callback: () => this.openSearch("tv")
+    });
+    this.addCommand({
+      id: "sync-library",
+      name: "\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0443\u0432\u0430\u0442\u0438 \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0443",
+      callback: () => this.openSync()
     });
     this.addCommand({
       id: "refresh-note",
@@ -917,35 +1151,60 @@ var TmdbShelfPlugin = class extends obsidian5.Plugin {
   }
   openSearch(type) {
     if (!this.settings.apiKey.trim()) {
-      new obsidian5.Notice(`${t("\u041D\u0435 \u0432\u043A\u0430\u0437\u0430\u043D\u043E API-\u043A\u043B\u044E\u0447 TMDB")} \u2014 Settings \u2192 TMDB Shelf`);
+      new obsidian6.Notice(`${t("\u041D\u0435 \u0432\u043A\u0430\u0437\u0430\u043D\u043E API-\u043A\u043B\u044E\u0447 TMDB")} \u2014 Settings \u2192 TMDB Shelf`);
       return;
     }
     new SearchModal(this.app, this, type).open();
   }
-  // The single import path: fetch → render → write → poster. Both the search modal
-  // and the refresh command land here, and it is identical for movies and shows.
-  //
-  // Only the fetch-and-write phase can fail the import. Once the note is on disk the
-  // result is a success, so the poster and the UI follow-ups get their own guards —
-  // otherwise a hiccup in either would report "Помилка" for a note that exists.
-  async importTitle(type, id) {
-    const notice = new obsidian5.Notice(t("\u0417\u0430\u0432\u0430\u043D\u0442\u0430\u0436\u0435\u043D\u043D\u044F\u2026"), 0);
-    let written;
-    try {
-      const { loc, en } = await details(this.settings.apiKey, type, id, this.settings.language);
-      written = await saveNote(this.app, this.settings, type, loc, en);
-    } catch (e) {
-      notice.hide();
-      new obsidian5.Notice(e instanceof TmdbError ? e.message : `${t("\u041F\u043E\u043C\u0438\u043B\u043A\u0430")}: ${e.message}`, 8e3);
-      return null;
+  openSync() {
+    if (!this.settings.apiKey.trim()) {
+      new obsidian6.Notice(`${t("\u041D\u0435 \u0432\u043A\u0430\u0437\u0430\u043D\u043E API-\u043A\u043B\u044E\u0447 TMDB")} \u2014 Settings \u2192 TMDB Shelf`);
+      return;
     }
-    const { file, created, fields } = written;
+    new SyncModal(this.app, this).open();
+  }
+  // Persist the ledger once at the end of a run rather than after every title — a few
+  // hundred writes to data.json would be the slowest part of the sync.
+  async finishSync(report) {
+    if (report.updated) this.settings.lastSyncAt = todayISO();
+    await this.saveSettings();
+    new obsidian6.Notice(`\u0421\u0438\u043D\u0445\u0440\u043E\u043D\u0456\u0437\u0430\u0446\u0456\u044F: ${summarize(report)}`, 6e3);
+  }
+  // Forget what has been synced, so the next run re-fetches everything.
+  async resetSyncState() {
+    this.settings.syncState = {};
+    this.settings.lastSyncAt = "";
+    await this.saveSettings();
+  }
+  // Fetch → render → write → poster, for exactly one title. No UI of its own, so both
+  // the interactive import and the batch sync can drive it. Throws on a real failure;
+  // a poster problem is reported in the result rather than losing a written note.
+  async syncOne(type, id) {
+    const { loc, en } = await details(this.settings.apiKey, type, id, this.settings.language);
+    const written = await saveNote(this.app, this.settings, type, loc, en);
     let poster = "skipped";
     try {
-      poster = await savePoster(this.app, this.settings, type, fields);
+      poster = await savePoster(this.app, this.settings, type, written.fields);
     } catch {
       poster = "failed";
     }
+    markSynced(this.settings, type, id);
+    return { ...written, poster };
+  }
+  // The interactive path: the same work, wrapped in notices. Both the search modal and
+  // the refresh command land here, and it is identical for movies and shows.
+  async importTitle(type, id) {
+    const notice = new obsidian6.Notice(t("\u0417\u0430\u0432\u0430\u043D\u0442\u0430\u0436\u0435\u043D\u043D\u044F\u2026"), 0);
+    let result;
+    try {
+      result = await this.syncOne(type, id);
+    } catch (e) {
+      notice.hide();
+      new obsidian6.Notice(e instanceof TmdbError ? e.message : `${t("\u041F\u043E\u043C\u0438\u043B\u043A\u0430")}: ${e.message}`, 8e3);
+      return null;
+    }
+    await this.saveSettings();
+    const { file, created, poster } = result;
     const extra = posterNotice(poster);
     notice.setMessage(`${created ? t("\u0421\u0442\u0432\u043E\u0440\u0435\u043D\u043E") : t("\u041E\u043D\u043E\u0432\u043B\u0435\u043D\u043E")}: ${file.basename}${extra ? ` \xB7 ${extra}` : ""}`);
     window.setTimeout(() => notice.hide(), 4e3);
@@ -962,12 +1221,12 @@ var TmdbShelfPlugin = class extends obsidian5.Plugin {
     const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
     const id = fm && fm[this.settings.idField];
     if (!id) {
-      new obsidian5.Notice(`${t("\u0423 \u043D\u043E\u0442\u0430\u0442\u0446\u0456 \u043D\u0435\u043C\u0430\u0454 TMDB id")} ("${this.settings.idField}")`);
+      new obsidian6.Notice(`${t("\u0423 \u043D\u043E\u0442\u0430\u0442\u0446\u0456 \u043D\u0435\u043C\u0430\u0454 TMDB id")} ("${this.settings.idField}")`);
       return;
     }
     const type = this.detectType(file, fm);
     if (!type) {
-      new obsidian5.Notice("\u041D\u0435 \u0432\u0434\u0430\u043B\u043E\u0441\u044F \u0432\u0438\u0437\u043D\u0430\u0447\u0438\u0442\u0438 \u0442\u0438\u043F: \u043F\u0435\u0440\u0435\u0432\u0456\u0440\u0442\u0435 \u0442\u0435\u043A\u0438 \u0443 \u043D\u0430\u043B\u0430\u0448\u0442\u0443\u0432\u0430\u043D\u043D\u044F\u0445");
+      new obsidian6.Notice("\u041D\u0435 \u0432\u0434\u0430\u043B\u043E\u0441\u044F \u0432\u0438\u0437\u043D\u0430\u0447\u0438\u0442\u0438 \u0442\u0438\u043F: \u043F\u0435\u0440\u0435\u0432\u0456\u0440\u0442\u0435 \u0442\u0435\u043A\u0438 \u0443 \u043D\u0430\u043B\u0430\u0448\u0442\u0443\u0432\u0430\u043D\u043D\u044F\u0445");
       return;
     }
     await this.importTitle(type, id);

@@ -142,10 +142,18 @@ export const DEFAULT_SETTINGS = {
 
     idField: 'id',              // frontmatter key holding the TMDB id
     preserveKeys: ['views', 'rating', 'status', 'tags'],
+
     updateBody: false,          // on re-sync: rewrite the note body too, not just frontmatter
     openAfterCreate: true,
     wikilinkGenres: true,
     wikilinkPeople: true,
+
+    // Ledger of titles a library sync has already fetched, as { "movie:603": "2026-07-27" }.
+    // It lives here rather than in the notes on purpose: a `synced:` property would show
+    // up in every base's column list for no benefit. Keyed by TMDB id, so renaming or
+    // moving a note doesn't cost a re-fetch.
+    syncState: {},
+    lastSyncAt: '',
 
     types: {
         movie: {
@@ -166,6 +174,9 @@ export const DEFAULT_SETTINGS = {
 export function mergeSettings(saved) {
     const s = Object.assign({}, DEFAULT_SETTINGS, saved || {});
     s.preserveKeys = (s.preserveKeys || []).slice();
+    // Copy, never alias: DEFAULT_SETTINGS.syncState would otherwise accumulate entries
+    // and leak across vaults in the same session.
+    s.syncState = Object.assign({}, s.syncState);
     s.types = {};
     for (const type of MEDIA_TYPES) {
         s.types[type] = Object.assign({}, DEFAULT_SETTINGS.types[type], (saved && saved.types && saved.types[type]) || {});
@@ -230,4 +241,22 @@ export function yearOf(dateStr) {
 
 export function pageUrl(type, id) {
     return `https://www.themoviedb.org/${MEDIA[type].path}/${id}`;
+}
+
+// The `cover` property normally holds a bare filename, but notes written before the
+// Bases-friendly format used "![[name.jpg]]" — read both so a first library sync can
+// tell which posters are genuinely missing.
+export function coverFilename(value) {
+    if (!value) return '';
+    const raw = String(value).trim();
+    const embed = /!?\[\[([^\]|]+)/.exec(raw);
+    return (embed ? embed[1] : raw).trim();
+}
+
+// Purely local check used when planning a sync — no network, no TMDB id needed.
+export function posterMissing(app, settings, type, coverValue) {
+    if (!settings.downloadPosters) return false;
+    const name = coverFilename(coverValue);
+    if (!name) return true;
+    return !app.vault.getAbstractFileByPath(joinPath(settings.types[type].posterFolder, name));
 }

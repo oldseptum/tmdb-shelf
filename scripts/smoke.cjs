@@ -104,7 +104,9 @@ function makeApp() {
             const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(entry.content);
             if (!m) return null;
             const frontmatter = {};
-            for (const line of m[1].split('\n')) {
+            // Split on /\r?\n/, not '\n' — Obsidian's own parser is line-ending agnostic
+            // and a harness that isn't would hide CRLF bugs instead of catching them.
+            for (const line of m[1].split(/\r?\n/)) {
                 const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
                 if (kv) frontmatter[kv[1]] = kv[2].replace(/^"|"$/g, '');
             }
@@ -204,6 +206,48 @@ function route(opts) {
     assert.equal(plugin.detectType(file, { id: '603' }), 'movie');
     assert.equal(plugin.detectType(new TFile('Library/Shelves/Shows/Breaking Bad (2008).md'), {}), 'tv');
     assert.equal(plugin.detectType(new TFile('Somewhere/Else.md'), {}), null);
+
+    // ── the sync ledger ──
+    // importTitle went through syncOne, so the title must now be marked as synced and
+    // that must have been persisted to data.json.
+    assert.ok(plugin.settings.syncState['movie:603'], 'ledger records the imported title');
+    assert.ok(plugin._data && plugin._data.syncState['movie:603'], 'ledger is persisted');
+
+    await plugin.finishSync({ updated: 2, posters: 1, failed: [], cancelled: false });
+    assert.ok(plugin.settings.lastSyncAt, 'a run that updated something stamps the date');
+
+    await plugin.resetSyncState();
+    assert.deepEqual(plugin.settings.syncState, {}, 'reset clears the ledger');
+    assert.equal(plugin.settings.lastSyncAt, '');
+    assert.ok(files.has(file.path), 'reset must not touch the notes themselves');
+
+    // A cleared ledger means the note is due for sync again — and syncOne re-marks it
+    // without duplicating anything.
+    await plugin.syncOne('movie', 603);
+    assert.ok(plugin.settings.syncState['movie:603']);
+    assert.equal([...files.keys()].filter(k => k.endsWith('.md')).length, 1);
+    assert.match(files.get(file.path).content, /views: 3/, 'user fields survive a re-sync');
+
+    // ── a legacy note from the Python era: CRLF endings and an embed-style cover ──
+    files.delete(file.path);
+    const legacyPath = 'Library/Shelves/Movies/The Matrix (1999).md';
+    files.set(legacyPath, {
+        file: new TFile(legacyPath),
+        content: [
+            '---', 'id: 603', 'title: The Matrix', 'titleUA: Матриця',
+            'cover: "![[tt0133093.jpg]]"', 'views: 7', 'rating: 10', '---',
+            'Старий текст під властивостями.', '',
+        ].join('\r\n'),
+    });
+
+    await plugin.syncOne('movie', 603);
+    const legacy = files.get(legacyPath).content;
+
+    assert.match(legacy, /views: 7/, 'user fields survive the migration');
+    assert.match(legacy, /rating: 10/);
+    assert.match(legacy, /Старий текст під властивостями\./, 'body untouched');
+    assert.match(legacy, /cover: "tt0133093\.jpg"/, 'embed cover is migrated to a bare filename');
+    assert.ok(!/[^\r]\n/.test(legacy), 'CRLF endings are preserved, not mixed with LF');
 
     // ── errors surface instead of throwing ──
     const missing = await plugin.importTitle('movie', 999999);

@@ -202,6 +202,38 @@ export class SettingTab extends obsidian.PluginSettingTab {
         new obsidian.Setting(group)
             .setName('Відкривати нову нотатку')
             .addToggle(c => c.setValue(s.openAfterCreate).onChange(async v => { s.openAfterCreate = v; await this.save(); }));
+
+        this.renderLibrarySync(group);
+    }
+
+    renderLibrarySync(group) {
+        const s = this.plugin.settings;
+        const known = Object.keys(s.syncState).length;
+
+        const desc = [
+            'Проходить усі нотатки в теках бібліотеки й оновлює їх із TMDB: заповнює те, чого бракує, і докачує відсутні постери.',
+            known ? `Уже синхронізовано: ${known}.` : 'Ще не запускалась.',
+            s.lastSyncAt ? `Востаннє: ${s.lastSyncAt}.` : '',
+        ].filter(Boolean).join(' ');
+
+        new obsidian.Setting(group)
+            .setName('Синхронізувати бібліотеку')
+            .setDesc(desc)
+            .addButton(b => b.setButtonText('Синхронізувати').setCta().onClick(() => {
+                // The modal shows the counts and asks before a single request is made.
+                this.plugin.openSync();
+            }));
+
+        if (!known) return;
+
+        new obsidian.Setting(group)
+            .setName('Забути стан синхронізації')
+            .setDesc('Наступний прогін перевантажить усі нотатки заново. Самі нотатки й постери не чіпаються.')
+            .addButton(b => b.setButtonText('Скинути').setWarning().onClick(async () => {
+                await this.plugin.resetSyncState();
+                new obsidian.Notice('Стан синхронізації очищено');
+                this.display();
+            }));
     }
 
     renderFormatting(containerEl) {

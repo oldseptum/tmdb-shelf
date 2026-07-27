@@ -17,6 +17,13 @@ export class TmdbError extends Error {}
 // nobody has to care which one they copied out of the dashboard.
 function isBearer(key) { return /^ey[A-Za-z0-9_-]+\./.test(key.trim()); }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// A single interactive lookup never hits the rate limit, but a full-library sync fires
+// hundreds of requests, so a 429 is retried with backoff rather than surfaced as an
+// error that would abort one title mid-run.
+const RATE_LIMIT_RETRIES = 3;
+
 async function request(apiKey, endpoint, params = {}) {
     const key = (apiKey || '').trim();
     if (!key) throw new TmdbError(t('Не вказано API-ключ TMDB'));
@@ -28,22 +35,31 @@ async function request(apiKey, endpoint, params = {}) {
     const headers = { Accept: 'application/json' };
     if (isBearer(key)) headers.Authorization = `Bearer ${key}`;
     else query.set('api_key', key);
+    const url = `${BASE}${endpoint}?${query}`;
 
-    let res;
-    try {
-        res = await obsidian.requestUrl({ url: `${BASE}${endpoint}?${query}`, method: 'GET', headers, throw: false });
-    } catch (e) {
-        throw new TmdbError(`${t('Помилка')}: ${e.message}`);
-    }
+    for (let attempt = 0; ; attempt++) {
+        let res;
+        try {
+            res = await obsidian.requestUrl({ url, method: 'GET', headers, throw: false });
+        } catch (e) {
+            throw new TmdbError(`${t('Помилка')}: ${e.message}`);
+        }
 
-    if (res.status === 401) throw new TmdbError(t('Невірний API-ключ TMDB'));
-    if (res.status === 404) throw new TmdbError('TMDB: 404 — не знайдено');
-    if (res.status === 429) throw new TmdbError('TMDB: перевищено ліміт запитів, спробуйте за хвилину');
-    if (res.status >= 400) {
-        const msg = res.json && res.json.status_message ? res.json.status_message : `HTTP ${res.status}`;
-        throw new TmdbError(`TMDB: ${msg}`);
+        if (res.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+            const retryAfter = Number(res.headers?.['retry-after'] || res.headers?.['Retry-After']);
+            await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1));
+            continue;
+        }
+
+        if (res.status === 401) throw new TmdbError(t('Невірний API-ключ TMDB'));
+        if (res.status === 404) throw new TmdbError('TMDB: 404 — не знайдено');
+        if (res.status === 429) throw new TmdbError('TMDB: перевищено ліміт запитів, спробуйте за хвилину');
+        if (res.status >= 400) {
+            const msg = res.json && res.json.status_message ? res.json.status_message : `HTTP ${res.status}`;
+            throw new TmdbError(`TMDB: ${msg}`);
+        }
+        return res.json;
     }
-    return res.json;
 }
 
 // `type` is 'movie', 'tv' or 'multi'. Multi-search is what makes a single entry

@@ -157,3 +157,79 @@ textarea.tmdbs-template {
 .tmdbs-ph-table td:last-child {
     color: var(--text-muted);
 }
+
+/* ── Library sync modal ─────────────────────────────────────────────────────── */
+
+.tmdbs-sync-modal {
+    width: min(520px, 90vw);
+}
+
+.tmdbs-sync-stats {
+    margin: 0 0 12px;
+}
+
+.tmdbs-sync-stat {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.tmdbs-sync-num {
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--font-semibold);
+}
+
+.tmdbs-sync-num.is-muted {
+    color: var(--text-muted);
+    font-weight: normal;
+}
+
+.tmdbs-sync-note {
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.5;
+}
+
+.tmdbs-sync-warn {
+    color: var(--text-warning);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.5;
+}
+
+.tmdbs-sync-bar {
+    width: 100%;
+    margin: 8px 0 4px;
+}
+
+.tmdbs-sync-counter {
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--font-semibold);
+}
+
+.tmdbs-sync-current {
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    min-height: 1.4em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tmdbs-sync-failures {
+    margin-top: 8px;
+    font-size: var(--font-ui-smaller);
+}
+
+.tmdbs-sync-failures summary {
+    cursor: pointer;
+    color: var(--text-muted);
+}
+
+.tmdbs-sync-failures ul {
+    max-height: 200px;
+    overflow-y: auto;
+    margin: 6px 0 0;
+    padding-left: 1.2em;
+}
